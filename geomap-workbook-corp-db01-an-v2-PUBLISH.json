@@ -1,0 +1,142 @@
+{
+    "version": "Notebook/1.0",
+    "items": [
+        {
+            "type": 1,
+            "content": {
+                "json": "# Attack Origins: CORP-DB01-AN\n\nGeographic origin of attacks against the honeypot between 10 and 11 September 2026.\n\nTwo views: every external host that reached the machine, and the Windows logon path that was exposed but never exploited.\n\n> Enriched with `geo_info_from_ip_address()`, MaxMind GeoLite2. Geo data is approximate. Read as regions, not pinpoints.\n>\n> Authentication counts per source are documented in section 2 of the incident report, verified against the raw MySQL audit log."
+            },
+            "name": "header"
+        },
+        {
+            "type": 9,
+            "content": {
+                "version": "KqlParameterItem/1.0",
+                "parameters": [
+                    {
+                        "id": "tr",
+                        "version": "KqlParameterItem/1.0",
+                        "name": "TimeRange",
+                        "label": "Time range",
+                        "type": 4,
+                        "isRequired": true,
+                        "value": { "durationMs": 604800000 },
+                        "typeSettings": {
+                            "selectableValues": [
+                                { "durationMs": 86400000 },
+                                { "durationMs": 259200000 },
+                                { "durationMs": 604800000 },
+                                { "durationMs": 2592000000 }
+                            ]
+                        }
+                    }
+                ],
+                "style": "pills"
+            },
+            "name": "parameters"
+        },
+        {
+            "type": 1,
+            "content": {
+                "json": "## 1. All accepted inbound connections\n\nEvery external host that established an inbound connection to the VM, whether or not it attempted authentication. Bubble size is connection count. Colour marks hosts that reached MySQL on TCP/3306.\n\nForty eight distinct external addresses reached the machine during the first exposure window alone, the first within fourteen minutes of the port becoming internet reachable."
+            },
+            "name": "text-network"
+        },
+        {
+            "type": 3,
+            "content": {
+                "version": "KqlItem/1.0",
+                "query": "// Every external host that reached the VM\nDeviceNetworkEvents\n| where TimeGenerated {TimeRange}\n| where DeviceName =~ \"corp-db01-an\"\n| where ActionType == \"InboundConnectionAccepted\"\n| where isnotempty(RemoteIP)\n| where not(ipv4_is_private(RemoteIP))\n| extend geo = geo_info_from_ip_address(RemoteIP)\n| extend Latitude = toreal(geo.latitude), Longitude = toreal(geo.longitude),\n         Country = tostring(geo.country), City = tostring(geo.city)\n| where isnotempty(Latitude) and isnotempty(Longitude)\n| summarize Connections = count(),\n            HitMySQL = countif(LocalPort == 3306),\n            HitRDP = countif(LocalPort == 3389),\n            Ports = make_set(LocalPort, 10),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n         by RemoteIP, Country, City, Latitude, Longitude\n| extend MapLabel = strcat(RemoteIP, \" (\", Country, \") \", Connections, \" conn\")\n| project Latitude, Longitude, MapLabel, Connections, HitMySQL, HitRDP, RemoteIP, Country, City, Ports, FirstSeen, LastSeen\n| order by Connections desc",
+                "size": 0,
+                "title": "All accepted inbound connections. Colour = reached MySQL on 3306",
+                "timeContextFromParameter": "TimeRange",
+                "queryType": 0,
+                "resourceType": "microsoft.operationalinsights/workspaces",
+                "visualization": "map",
+                "mapSettings": {
+                    "locInfo": "LatLong",
+                    "latitude": "Latitude",
+                    "longitude": "Longitude",
+                    "sizeSettings": "Connections",
+                    "sizeAggregation": "Sum",
+                    "labelSettings": "MapLabel",
+                    "legendMetric": "HitMySQL",
+                    "legendAggregation": "Sum",
+                    "legendColor": "HitMySQL",
+                    "itemColorSettings": {
+                        "nodeColorField": "HitMySQL",
+                        "colorAggregation": "Sum",
+                        "type": "heatmap",
+                        "heatmapPalette": "greenRed"
+                    }
+                },
+                "crossComponentResources": [
+                    "/subscriptions/<YOUR-SUBSCRIPTION-ID>/resourceGroups/cyber-range-admin-soc/providers/Microsoft.OperationalInsights/workspaces/LAW-Cyber-Range"
+                ]
+            },
+            "name": "map-network"
+        },
+        {
+            "type": 3,
+            "content": {
+                "version": "KqlItem/1.0",
+                "query": "// Companion table: ranked sources with ports touched\nDeviceNetworkEvents\n| where TimeGenerated {TimeRange}\n| where DeviceName =~ \"corp-db01-an\"\n| where ActionType == \"InboundConnectionAccepted\"\n| where isnotempty(RemoteIP)\n| where not(ipv4_is_private(RemoteIP))\n| extend geo = geo_info_from_ip_address(RemoteIP)\n| summarize Connections = count(),\n            HitMySQL = countif(LocalPort == 3306),\n            HitRDP = countif(LocalPort == 3389),\n            Ports = make_set(LocalPort, 10),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n         by RemoteIP,\n            Country = tostring(geo.country),\n            City = tostring(geo.city)\n| order by HitMySQL desc, Connections desc",
+                "size": 0,
+                "title": "Source breakdown by country and port",
+                "timeContextFromParameter": "TimeRange",
+                "queryType": 0,
+                "resourceType": "microsoft.operationalinsights/workspaces",
+                "visualization": "table",
+                "crossComponentResources": [
+                    "/subscriptions/<YOUR-SUBSCRIPTION-ID>/resourceGroups/cyber-range-admin-soc/providers/Microsoft.OperationalInsights/workspaces/LAW-Cyber-Range"
+                ]
+            },
+            "name": "grid-network"
+        },
+        {
+            "type": 1,
+            "content": {
+                "json": "## 2. Windows logon origins\n\n**The path that was exposed and never exploited.** RDP was published to the internet with a blank-password `Guest` account for the entire window, and eighteen external hosts established accepted RDP connections.\n\nThis panel shows what came of that: a handful of sources, **zero successful logons**. One failed `administrator` attempt from `94.26.68.55` at 07:47:46 UTC on 10 September, never retried.\n\nRead against panel 1, this is the finding: the attacker walked past an open door and went through the database instead."
+            },
+            "name": "text-logon"
+        },
+        {
+            "type": 3,
+            "content": {
+                "version": "KqlItem/1.0",
+                "query": "// Windows logon origins, the unexploited path\nDeviceLogonEvents\n| where TimeGenerated {TimeRange}\n| where DeviceName =~ \"corp-db01-an\"\n| where RemoteIPType == \"Public\"\n| where isnotempty(RemoteIP)\n| extend geo = geo_info_from_ip_address(RemoteIP)\n| extend Latitude = toreal(geo.latitude), Longitude = toreal(geo.longitude),\n         Country = tostring(geo.country), City = tostring(geo.city)\n| where isnotempty(Latitude) and isnotempty(Longitude)\n| summarize Attempts = count(),\n            Successes = countif(ActionType == \"LogonSuccess\"),\n            Failures = countif(ActionType == \"LogonFailed\"),\n            Accounts = make_set(AccountName, 25)\n         by RemoteIP, Country, City, Latitude, Longitude\n| extend MapLabel = strcat(RemoteIP, \" (\", Country, \") \", Successes, \" success / \", Attempts, \" total\")\n| project Latitude, Longitude, MapLabel, Attempts, Successes, Failures, RemoteIP, Country, City, Accounts\n| order by Attempts desc",
+                "size": 0,
+                "title": "Windows logon origins. Zero successful external logons",
+                "timeContextFromParameter": "TimeRange",
+                "queryType": 0,
+                "resourceType": "microsoft.operationalinsights/workspaces",
+                "visualization": "map",
+                "mapSettings": {
+                    "locInfo": "LatLong",
+                    "latitude": "Latitude",
+                    "longitude": "Longitude",
+                    "sizeSettings": "Attempts",
+                    "sizeAggregation": "Sum",
+                    "labelSettings": "MapLabel",
+                    "legendMetric": "Successes",
+                    "legendAggregation": "Sum",
+                    "legendColor": "Successes",
+                    "itemColorSettings": {
+                        "nodeColorField": "Successes",
+                        "colorAggregation": "Sum",
+                        "type": "heatmap",
+                        "heatmapPalette": "greenRed"
+                    }
+                },
+                "crossComponentResources": [
+                    "/subscriptions/<YOUR-SUBSCRIPTION-ID>/resourceGroups/cyber-range-admin-soc/providers/Microsoft.OperationalInsights/workspaces/LAW-Cyber-Range"
+                ]
+            },
+            "name": "map-logon"
+        }
+    ],
+    "fallbackResourceIds": [
+        "/subscriptions/<YOUR-SUBSCRIPTION-ID>/resourceGroups/cyber-range-admin-soc/providers/Microsoft.OperationalInsights/workspaces/LAW-Cyber-Range"
+    ],
+    "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}
