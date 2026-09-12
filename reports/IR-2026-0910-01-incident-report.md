@@ -5,15 +5,15 @@
 **Date written:** Sep 11, 2026
 **Status:** Draft for review
 
-> **Time-zone note.** Three rendering conventions appear in the source data. Defender Advanced Hunting CSV exports render `TimeGenerated` in Eastern Time (UTC-4). The MDE device timeline export renders in UTC. MySQL `RawData` carries a UTC timestamp inline. **This report is anchored to UTC throughout**, converted where needed. The host's own system clock is set to UTC (`System Information`, both investigation packages).
+> **Time-zone note.** Three rendering conventions appear in the source data. Defender Advanced Hunting CSV exports render `TimeGenerated` in Eastern Time (UTC-4). The MDE device timeline export renders in UTC. MySQL `RawData` carries a UTC timestamp inline. **This report is anchored to UTC throughout and converted where needed. ** The host's own system clock is set to UTC (`System Information`, both investigation packages).
 
 ---
 
 ## 1. Executive Summary
 
-An automated ransomware operation compromised an internet-exposed MySQL 8.0.45 instance on `corp-db01-an` using a weak credential (`'root'@'%'` with the password `root`) reachable from any source on TCP/3306. Two distinct hosts were involved: `77.90.185.30` validated the credential, and `45.8.17.120` returned four minutes later already holding it and executed the attack. Twenty three base tables across three databases were read in full using `mysqldump` style statements, ransom notes were planted in every schema, and all tables were dropped. Network flow logs independently confirm **3.96 MB leaving the host** during the 93 second destruction window.
+An automated ransomware operation compromised an internet-exposed MySQL 8.0.45 instance on `corp-db01-an` using a weak credential (`'root '' @'%'` with the password `root`) reachable from any source on TCP/3306. Two distinct hosts were involved: `77.90.185.30` validated the credential, and `45.8.17.120` returned four minutes later already holding it and executed the attack. Twenty-three base tables across three databases were read in full using `mysqldump` style statements, ransom notes were planted in every schema, and all tables were dropped. Network flow logs independently confirm **3.96 MB leaving the host** during the 93-second destruction window.
 
-Elapsed time from first successful authentication to complete data destruction was **five minutes fifty two seconds**; the active destruction window was **84 seconds**. This is a double-extortion event (full-table reads immediately preceding destruction) with a demand of **0.016 BTC**. The Windows operating system was never compromised, confirmed by pre and post investigation package comparison. Detection was by **manual log review at 17:17:11 UTC**, not by alerting. The Sentinel analytics rule written for this exact condition was not running: a one day suppression setting, triggered sixteen hours earlier by an alert on the analyst's own local activity, had stopped it from executing (see 6.3).
+Elapsed time from first successful authentication to complete data destruction was **five minutes fifty-two seconds**; the active destruction window was **84 seconds**. This is a double-extortion event (full-table reads immediately preceding destruction) with a demand of **0.016 BTC**. The Windows operating system was never compromised, confirmed by pre- and post-investigation package comparison. Detection was by **manual log review at 17:17:11 UTC**, not by alerting. The Sentinel analytics rule written for this exact condition was not running: a one-day suppression setting, triggered sixteen hours earlier by an alert on the analyst's own local activity, had stopped it from executing (see 6.3).
 
 ---
 
@@ -22,7 +22,7 @@ Elapsed time from first successful authentication to complete data destruction w
 | Field | Value |
 |---|---|
 | Detection date/time | **Sep 10 2026, 17:17:11 UTC** (analyst read of the ransom note via `SELECT * FROM an_corp.RECOVER_YOUR_DATA_info`). Earliest malicious activity observed: **Sep 10, 16:16:06** (blank-password auth sweep). |
-| Reporter / detection source | Analyst (Anna Bamsey), manual review of `MySQLAudit_CL`. **No alert or incident was generated**: the detection rule was inside a 24 hour suppression window (see 6.3). |
+| Reporter/detection source | Analyst (Anna Bamsey), manual review of `MySQLAudit_CL`. **No alert or incident was generated**: the detection rule was inside a 24 hour suppression window (see 6.3). |
 | Classification, type | Ransomware / data-extortion plus destructive attack (DB drop) |
 | Classification, severity | **High** (confirmed full-table reads followed by destruction of all three databases) |
 | Affected host | `corp-db01-an` (public 20.65.116.95, private 10.3.0.41), Windows 11 Pro 10.0.26200, East US 2 |
@@ -202,7 +202,9 @@ Returns four rows. Two carry analytical weight beyond confirming the indicators 
 
 > **Operator note.** `has_any` matches whole terms, so it will not match `RECOVER_YOUR_DATA` or `mat_server`. `contains` is required. The wallet address also cannot be matched from the log, because the note body was truncated at ingestion (see Caveat above).
 
-*[ paste returned logs here ]*
+[ paste returned logs here ].
+
+![Attack origins, all accepted inbound connections](../figures/panel1-attack-origins-inbound.png)
 
 ---
 
@@ -298,7 +300,9 @@ A single control failure produced the entire incident:
 
 **No exploit and no malware were involved.** The attacker authenticated with valid credentials against a service published to the internet. Contributing conditions: NSG permitted any source to any port; all Windows Firewall profiles disabled; username matching password; no authentication rate limiting on 3306.
 
-The secondary attack surface, RDP with a blank password `Guest` account, was never exploited despite eighteen accepted inbound RDP sessions during the exposure window. This inverts the expected attack chain. The exercise design anticipates RDP brute force followed by a pivot to the local database, and treats direct exposure of TCP/3306 as insurance in case the database is not reached in time. What the telemetry shows is the reverse. Eighteen hosts established RDP sessions and none attempted a logon that succeeded, while the database was found, read and destroyed in 84 seconds. The automated ecosystem that scans this address space does not appear to spend time on an interactive path when a database service answers on a known port.
+The secondary attack surface, RDP with a blank password `Guest` account, was never exploited despite eighteen accepted inbound RDP sessions during the exposure window. This inverts the expected attack chain. The exercise design anticipates RDP brute force followed by a pivot to the local database, and treats direct exposure of TCP/3306 as insurance in case the database is not reached in time. What the telemetry shows is the reverse. Eighteen hosts established RDP sessions and none attempted a logon that succeeded, while the database was found, read and destroyed in 84 seconds. The automated ecosystem that scans this address space does not appear to spend time on an interactive path when a database service answers on a known port. 
+
+![Windows logon origins, zero successful external logons](../figures/panel2-windows-logon-origins.png)
 
 ### 6.2 Two-stage infrastructure
 
