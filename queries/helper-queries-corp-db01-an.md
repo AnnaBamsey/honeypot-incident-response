@@ -1,11 +1,11 @@
 # Helper Queries: CORP-DB01-AN
 
-Corrected from the Cyber Defense Final helper sheet. Device name, timestamps and
-window bounds set to this incident. Four substantive query fixes are marked and
+Corrected from the Cyber Defense Final helper sheet. Device name, timestamps, and 
+window bounds set to this incident. Four substantive query fixes are marked and 
 explained at the bottom.
 
 **Device:** `corp-db01-an`
-**Incident:** CDF-2026-0910-DB01
+**Incident:** IR-2026-0910-01
 **All times UTC.** Advanced Hunting renders results in Eastern Time, so set the
 display to UTC before screenshotting or the results will not match the report.
 
@@ -114,8 +114,7 @@ DeviceLogonEvents
 | order by TimeGenerated asc
 ```
 
-Drop `| where AccountName in~ ("administrator", "guest")` from the original. It
-hides every other account that was tried, and the useful finding here is that
+Drop `| where AccountName in~ ("administrator", "guest")` from the original. It hides every other account that was tried, and the useful finding here is that 
 nothing succeeded at all, not just that those two failed.
 
 ## 6. IOC hunt across MySQL audit data
@@ -144,37 +143,12 @@ MySQLAudit_CL
 
 ## What changed and why
 
-**FIX 1. `FailedConnections` had no time bound.** This is the important one. The
-original subquery scans the whole table for that device across all history. Your
-own finding is that MySQL connection IDs reset on service restart, so an ID from
-a different day collides with an ID in your window and a genuine successful logon
-gets silently classified `Ignore`. Bounding the subquery to the same window as
-the outer query removes the collision. Without this fix the query under-reports
-successes, which is the opposite of the error the helper was written to prevent.
+**FIX 1. FailedConnections had no time bound.** This is the important one. The original subquery scanned the whole table for that device across all history. I found that MySQL connection IDs reset on service restart, so an ID from a different day can collide with an ID in my window, and a genuine successful logon gets silently classified as Ignore. Bounding the subquery to the same window as the outer query removes the collision. Without this fix the query under-reports successes, which is the opposite of the error the helper was written to prevent.
 
-**FIX 2. `split(_ResourceId, "/")[-1]` replaced with `extract`.** KQL does not
-index dynamic arrays from the end the way Python does, so a negative index is not
-a reliable way to take the last path segment. The `extract` form is what already
-worked in your incident report, so it is the known-good version in your
-workspace. Same change applied to the username and IP parsing, which used the
-same pattern.
+**FIX 2. `split(_ResourceId, "/")[-1]` replaced with `extract`.** KQL does not index dynamic arrays from the end the way Python does, so a negative index is not a reliable way to take the last path segment. The `extract` form is what already worked in my incident report, so it is the known good version in my workspace. I applied the same change to the username and IP parsing, which used the same pattern.
 
-**FIX 3. `has` replaced with `contains` for `"Access denied"`.** Your own working
-note says `has` matches whole terms and `contains` is needed for phrases and
-underscore-separated strings. `"Access denied"` is a phrase and every indicator
-in query 6 is underscore separated, so all of those use `contains`. Getting this
-wrong returns zero rows and looks like a clean result.
+**FIX 3. `has` replaced with `contains` for "Access denied".** `has` matches whole terms, while `contains` is needed for phrases and underscore-separated strings. "Access denied" is a phrase, and every indicator in query 6 is underscore-separated, so all of those use `contains`. Getting this wrong returns zero rows and looks like a clean result.
 
-**FIX 4. Device name matching.** The helper sheet warns that MDE truncates device
-names, which is why the sample alternates between `corp-na01-fe123da` and
-`corp-na01-fe123`. `corp-db01-an` is short enough that it is unlikely to be
-truncated, and `DeviceName =~ "corp-db01-an"` already worked in your Sentinel
-workbook. `startswith` on the `DeviceLogonEvents` query is defensive only. If it
-returns nothing, run `DeviceLogonEvents | distinct DeviceName` and match what is
-actually there.
+**FIX 4. Device name matching.** The helper sheet warns that MDE truncates device names. `corp-db01-an` is short enough that it is unlikely to be truncated, and `DeviceName =~ "corp-db01-an"` already worked in my Sentinel workbook. `startswith` on the DeviceLogonEvents query is defensive only. If it returns nothing, run `DeviceLogonEvents | distinct DeviceName` and match what is actually there.
 
-**Also changed:** every open-ended `TimeGenerated > ...` became a bounded
-`between`. Open-ended ranges will now pull in everything after the incident,
-including your own eradication attempts on 11 and 12 September, which is how
-analyst activity ends up miscounted as attacker activity. Sort order flipped to
-ascending so results read in the same direction as your timeline.
+**Also changed:** every open ended `TimeGenerated > ...` became a bounded `between`. Open-ended ranges pull in everything after the incident, including my own eradication attempts on 11 and 12 September, which is how analyst activity ends up miscounted as attacker activity. Sort order was flipped to ascending so results read in the same direction as the timeline.
