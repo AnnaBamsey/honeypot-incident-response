@@ -3,15 +3,15 @@
 **Report ID:** IR-2026-0910-01
 **Analyst:** Anna Bamsey
 **Date written:** Sep 11, 2026
-**Status:** Draft for review
+**Status:** Final
 
-> **Time-zone note.** Three rendering conventions appear in the source data. Defender Advanced Hunting CSV exports render `TimeGenerated` in Eastern Time (UTC-4). The MDE device timeline export renders in UTC. MySQL `RawData` carries a UTC timestamp inline. **This report is anchored to UTC throughout and converted where needed. ** The host's own system clock is set to UTC (`System Information`, both investigation packages).
+> **Time-zone note.** Three rendering conventions appear in the source data. Defender Advanced Hunting CSV exports render `TimeGenerated` in Eastern Time (UTC-4). The MDE device timeline export renders in UTC. MySQL `RawData` carries a UTC timestamp inline. **This report is anchored to UTC throughout and converted where needed.** The host's own system clock is set to UTC (`System Information`, both investigation packages).
 
 ---
 
 ## 1. Executive Summary
 
-An automated ransomware operation compromised an internet-exposed MySQL 8.0.45 instance on `corp-db01-an` using a weak credential (`'root '' @'%'` with the password `root`) reachable from any source on TCP/3306. Two distinct hosts were involved: `77.90.185.30` validated the credential, and `45.8.17.120` returned four minutes later already holding it and executed the attack. Twenty-three base tables across three databases were read in full using `mysqldump` style statements, ransom notes were planted in every schema, and all tables were dropped. Network flow logs independently confirm **3.96 MB leaving the host** during the 93-second destruction window.
+An automated ransomware operation compromised an internet-exposed MySQL 8.0.45 instance on `corp-db01-an` using a weak credential (`'root'@'%'` with the password `root`) reachable from any source on TCP/3306. Two distinct hosts were involved: `77.90.185.30` validated the credential, and `45.8.17.120` returned four minutes later already holding it and executed the attack. Twenty-three base tables across three databases were read in full using `mysqldump` style statements, ransom notes were planted in every schema, and all tables were dropped. Network flow logs independently confirm **3.96 MB leaving the host** during the 93-second attacker session.
 
 Elapsed time from first successful authentication to complete data destruction was **five minutes fifty-two seconds**; the active destruction window was **84 seconds**. This is a double-extortion event (full-table reads immediately preceding destruction) with a demand of **0.016 BTC**. The Windows operating system was never compromised, confirmed by pre- and post-investigation package comparison. Detection was by **manual log review at 17:17:11 UTC**, not by alerting. The Sentinel analytics rule written for this exact condition was not running: a one-day suppression setting, triggered sixteen hours earlier by an alert on the analyst's own local activity, had stopped it from executing (see 6.3).
 
@@ -22,7 +22,7 @@ Elapsed time from first successful authentication to complete data destruction w
 | Field | Value |
 |---|---|
 | Detection date/time | **Sep 10 2026, 17:17:11 UTC** (analyst read of the ransom note via `SELECT * FROM an_corp.RECOVER_YOUR_DATA_info`). Earliest malicious activity observed: **Sep 10, 16:16:06** (blank-password auth sweep). |
-| Reporter/detection source | Analyst (Anna Bamsey), manual review of `MySQLAudit_CL`. **No alert or incident was generated**: the detection rule was inside a 24 hour suppression window (see 6.3). |
+| Reporter/detection source | Analyst (Anna Bamsey), manual review of `MySQLAudit_CL`. **No alert or incident was generated**: the detection rule was inside a 24-hour suppression window (see 6.3). |
 | Classification, type | Ransomware / data-extortion plus destructive attack (DB drop) |
 | Classification, severity | **High** (confirmed full-table reads followed by destruction of all three databases) |
 | Affected host | `corp-db01-an` (public 20.65.116.95, private 10.3.0.41), Windows 11 Pro 10.0.26200, East US 2 |
@@ -30,7 +30,7 @@ Elapsed time from first successful authentication to complete data destruction w
 | Affected data stores | MySQL DBs: `an_corp` (business), plus `sakila` and `world` sample DBs. All dropped. |
 | Affected service | MySQL 8.0.45, TCP/3306, `bind_address` 0.0.0.0 |
 
-**KQL to populate:**
+**KQL used:**
 
 ```kql
 // Confirm affected host & account context
@@ -64,19 +64,17 @@ Conns
 
 > **Why the suppression logic is load-bearing.** MySQL writes **two** log lines per failed authentication, sharing one connection ID, and the first is indistinguishable from a success. Without the `Failed` set correlation above, this query reports `admin` and `sa` from `77.90.185.30` as **successful** logins and inflates the `root` success count from 2 to 4. The same flaw sits in the supplied template rule query. See 6.3.
 
-*[ paste returned logs here ]*
-
 ---
 
 ## 3. Impact Assessment
 
-- **Confidentiality: Breached.** Twenty three base tables were read in full via `SELECT /*!40001 SQL_NO_CACHE */ * FROM <table>`, the signature `mysqldump` emits for a full-table read. Breakdown: four in `an_corp` (`credentials`, `customers`, `orders`, `payments`), sixteen in `sakila`, three in `world`. The six `sakila` views received `SHOW CREATE TABLE` but no data read, which is expected `mysqldump` behaviour. `an_corp.credentials` held 342 records with plaintext passwords; `an_corp.payments` held 1,000 records with `card_brand`, masked PAN, `card_last4` and expiry.
+- **Confidentiality: Breached.** Twenty-three base tables were read in full via `SELECT /*!40001 SQL_NO_CACHE */ * FROM <table>`, the signature `mysqldump` emits for a full-table read. Breakdown: four in `an_corp` (`credentials`, `customers`, `orders`, `payments`), sixteen in `sakila`, three in `world`. The six `sakila` views received `SHOW CREATE TABLE` but no data read, which is expected `mysqldump` behavior. `an_corp.credentials` held 342 records with plaintext passwords; `an_corp.payments` held 1,000 records with `card_brand`, masked PAN, `card_last4` and expiry.
 
 - **Integrity / Availability: Breached.** Per database: `SET FOREIGN_KEY_CHECKS=0`, sequential `DROP TABLE IF EXISTS`, `SET FOREIGN_KEY_CHECKS=1`. All tables in all three schemas destroyed. A `RECOVER_YOUR_DATA_info` table was created in each. **No backup existed**, so recovery rebuilds empty structure rather than restoring data.
 
 - **Scope:** One host, one MySQL instance. Lateral movement: **none observed**. No SMB sessions in either investigation package, no successful logon from any non-RFC1918 address, no new accounts or services.
 
-- **Business impact:** Total loss of three databases and exposure of synthetic customer PII and payment-card metadata. Ransom demand 0.016 BTC (recovery plus leak protection) or 0.007 BTC (leak protection only), with a stated 30 day disclosure deadline. Volume of data transferred off the host: **3.96 MB, confirmed by flow logs.** See measurement below.
+- **Business impact:** Total loss of three databases and exposure of synthetic customer PII and payment-card metadata. Ransom demand 0.016 BTC (recovery plus leak protection) or 0.007 BTC (leak protection only), with a stated 30-day disclosure deadline. Volume of data transferred off the host: **3.96 MB, confirmed by flow logs.** See measurement below.
 
 **Measured exfiltration.** Azure virtual network flow logs record a single inbound session to TCP/3306 on 10.3.0.41 spanning **16:20:35 to 16:22:08 UTC**, which matches the destruction sequence to the second:
 
@@ -92,7 +90,7 @@ The measured volume also matches the expected size of the three databases. `saki
 
 > **Detection-engineering caveat worth recording.** The `SrcIp` field is **null** on the exfiltration flow. Traffic Analytics did not resolve the source address for that record, so any hunt filtering flow logs by attacker IP excludes the single most important row in the table. The flow was only found by filtering on destination port and destination IP instead. Flow-based exfiltration hunting should not depend on source IP being populated.
 
-**KQL to populate:**
+**KQL used:**
 
 ```kql
 // Impact summary: full-table reads, ransom notes, destruction
@@ -113,7 +111,7 @@ MySQLAudit_CL
 | order by First asc
 ```
 
-Expected: 23 full-table reads, 6 ransom-note artifacts, 30 table drops, 6 FK toggles, all inside an 84 second window.
+Expected: 23 full-table reads, 6 ransom-note artifacts, 30 table drops, 6 FK toggles, all inside an 84-second window.
 
 > **Note on operator choice.** `has` and `has_any` match whole terms, so `"DROP TABLE"` (two terms) and `"FOREIGN_KEY_CHECKS"` (splits on underscores) never match with them. `contains` is required here.
 
@@ -130,9 +128,7 @@ DeviceFileEvents
 | order by TimeGenerated asc
 ```
 
-**This returns zero rows, and that is the finding.** No `.sql` dump file, no ransom-note file, no encrypted artifacts anywhere on the filesystem. The extraction was streamed directly over the database connection, which is why `SELECT @@max_allowed_packet` was the attacker's first action. Screenshot the empty result: absence of host artifacts is what distinguishes this from file-encrypting ransomware, and it is why endpoint detection produced no signal (see 6.4).
-
-*[ paste returned logs here ]*
+**This returns zero rows, and that is the finding.** No `.sql` dump file, no ransom-note file, no encrypted artifacts anywhere on the filesystem. The extraction was streamed directly over the database connection, which is why `SELECT @@max_allowed_packet` was the attacker's first action. The empty result matters: absence of host artifacts is what distinguishes this from file-encrypting ransomware, and it is why endpoint detection produced no signal (see 6.4).
 
 ```kql
 // Corrected flow-log query, direction-aware byte accounting
@@ -145,8 +141,6 @@ NTANetAnalytics
 | summarize OutboundBytes = sum(BytesOutOfVm), Flows = count() by tostring(SrcIp), DestPort
 | order by OutboundBytes desc
 ```
-
-*[ paste returned logs here ]*
 
 ---
 
@@ -167,11 +161,11 @@ NTANetAnalytics
 | Campaign / DATAID | **None recovered** | Not present in logs |
 | Host artifact | **None.** No dropped files, scripts, or executables. | Both investigation packages, `DeviceFileEvents` |
 
-> **Discrepancy flag.** The supplied task IOC sheet lists BTC `bc1qk9kvwhzt60u3eqcjllqlj44h0tj7w7n72apz99`, email `ak+28t2@onionmail.org`, URL `hxxps://2no[.]co/2mysql`, and DATAID `28T2`. **None of these appear anywhere in this incident's telemetry.** They belong to the instructor's sample incident, not this one. This report uses **log-derived values only**. Reconcile before publishing.
+> **Discrepancy flag.** The supplied task IOC sheet lists BTC `bc1qk9kvwhzt60u3eqcjllqlj44h0tj7w7n72apz99`, email `ak+28t2@onionmail.org`, URL `hxxps://2no[.]co/2mysql`, and DATAID `28T2`. **None of these appear anywhere in this incident's telemetry.** They belong to the instructor's sample incident, not this one. This report uses **log-derived values only**.
 
 > **Caveat, ransom note body.** Only the first line of the note survived ingestion. The DCR splits records on timestamp and the note is multi-line, so everything after `Saved file name: an_corp.sql` was dropped. The demand figures and wallet cited above were read **directly from the database** at 17:17:11 UTC, not recovered from the log.
 
-**KQL to populate:**
+**KQL used:**
 
 ```kql
 // Toolkit fingerprints and ransom artifacts
@@ -201,8 +195,6 @@ Returns four rows. Two carry analytical weight beyond confirming the indicators 
 > **Reading the ransom note count.** Seven occurrences are returned, but only six are attacker activity: the `CREATE TABLE` and `INSERT` pairs across `an_corp`, `sakila` and `world`. The seventh, at 17:17:11 UTC, is the analyst's own `SELECT * FROM an_corp.RECOVER_YOUR_DATA_info`, which is the detection moment recorded in section 5.
 
 > **Operator note.** `has_any` matches whole terms, so it will not match `RECOVER_YOUR_DATA` or `mat_server`. `contains` is required. The wallet address also cannot be matched from the log, because the note body was truncated at ingestion (see Caveat above).
-
-[ paste returned logs here ].
 
 ![Attack origins, all accepted inbound connections](../figures/panel1-attack-origins-inbound.png)
 
@@ -251,7 +243,7 @@ All times UTC. Source table cited per row.
 **Time from detection to containment:** 57 min
 **Time from exposure to first successful auth:** approximately 14 h 44 min, using 01:32:19 as the first evidenced moment of reachability
 
-**KQL to populate:**
+**KQL used:**
 
 ```kql
 // Timeline milestones: auth, recon, exfiltration, ransom note, destruction
@@ -282,11 +274,9 @@ Rows
 | order by Clean asc
 ```
 
-Returns 53 rows across the 80 minute incident window: 6 auth denials, 6 auth successes, 2 transfer-size probes, 1 collision check, 7 ransom-note statements, 30 table drops. The opening sequence reads connections 10, 11 and 12 denied, then 13 succeeding, which is the blank-password sweep followed by the working credential.
+Returns 53 rows across the 80-minute incident window: 6 auth denials, 6 auth successes, 2 transfer-size probes, 1 collision check, 7 ransom-note statements, 30 table drops. The opening sequence reads connections 10, 11 and 12 denied, then 13 succeeding, which is the blank-password sweep followed by the working credential.
 
 > **Two query-design notes.** The `case()` clause that blanks connections present in the `Failed` set must sit **above** the `Connect root@` test, because `case()` evaluates top down. Without it the first log line of every failed authentication is reported as a success, since MySQL writes two lines per failure sharing one connection ID. Separately, ordering is on `Clean` rather than `TimeGenerated`: the DCR resolves `TimeGenerated` to the second, and the attack fits inside 84 seconds, so sub-second ordering has to come from the UTC timestamp embedded in the log line.
-
-*[ paste returned logs here ]*
 
 ---
 
@@ -334,13 +324,13 @@ The inclusion of `sa`, a Microsoft SQL Server account name with no meaning in My
 1. At **00:19:56 UTC on 10 September**, during the Phase 5 weakening, the rule matched a successful `root` login from `localhost` and generated an alert. `SecurityAlert` confirms this is the first of only two alerts the rule has ever produced.
 2. Because event grouping is set to a single alert per run and suppression is On, that one alert stopped the rule from executing for **24 hours**.
 3. The compromise began at **16:16:08 UTC**, approximately **16 hours into the suppression window**. The rule was not running.
-4. The second compromise on 11 September fell partly in the same shadow. The rule's second alert, at approximately 14:2x UTC on 11 September, is consistent with it resuming once the suppression period elapsed.
+4. The second compromise on 11 September fell partly in the same shadow. The rule's second alert, between 14:20 and 14:29 UTC on 11 September, is consistent with it resuming once the suppression period elapsed.
 
 **The rule did not fail to detect the attack. It was not executing when the attack occurred.**
 
 Ruled out by evidence, each independently:
 
-- **Ingestion lag.** Average 1m35s, P95 2m48s, maximum 3m41s against a 10 minute lookback. Every record was inside the window.
+- **Ingestion lag.** Average 1m35s, P95 2m48s, maximum 3m41s against a 10-minute lookback. Every record was inside the window.
 - **Rule failure or auto-disable.** Sentinel rule health shows **zero failed executions** over the period. The rule ran successfully whenever it ran.
 - **Query correctness.** The rule produced alerts on the same query both before and after the incident, so the logic and the KQL are sound.
 - **Incident creation.** Other scheduled rules in the same workspace produced alerts carrying populated `IncidentNumber` values in the same period, so the workspace pipeline is functional.
@@ -348,7 +338,7 @@ Ruled out by evidence, each independently:
 
 **Why this is the interesting result.** The two findings are connected rather than competing. The same class of benign local activity that produces unmappable `localhost` entities is what generated the suppressing alert. A detection written correctly, enabled on time, and running on an appropriate schedule was silenced sixteen hours in advance by the analyst's own administration of the host it was watching.
 
-**Control comparison.** `Cyber-Defense-Final-CORP-DB01-AN`, in the same workspace on the same 10 minute schedule, produced 11 alerts over the same period. Both rules function. The difference is not capability: one was suppressed at the moment it mattered.
+**Control comparison.** `Cyber-Defense-Final-CORP-DB01-AN`, in the same workspace on the same 10-minute schedule, produced 11 alerts over the same period. Both rules function. The difference is not capability: one was suppressed at the moment it mattered.
 
 **Remediation.** Suppression on a low-volume, high-value detection is a poor trade. Either disable it and rely on incident grouping to control noise, or scope the rule so that benign local activity cannot match it at all. The corrected rule in section 9 filters to external non-RFC1918 sources, which removes the `localhost` matches that caused both the suppression and the entity mapping warnings.
 
@@ -356,7 +346,7 @@ Ruled out by evidence, each independently:
 
 Isolation was released at approximately 13:52 UTC on 11 September to permit the pending investigation package to upload. Eradication had not yet run, so `'root'@'%'` with the password `root` was still live and the subnet NSG still permitted all inbound. The host was therefore returned to exactly the state in which it was compromised the previous day.
 
-**Seven external hosts reached the device inside the 62 minute window.** Three connected to TCP/3306 into `mysqld.exe`; four to TCP/3389. First inbound arrived within minutes of the release.
+**Seven external hosts reached the device inside the 62-minute window.** Three connected to TCP/3306 into `mysqld.exe`; four to TCP/3389. First inbound arrived within minutes of the release.
 
 | Time (UTC) | Source | Activity | Source table |
 |---|---|---|---|
@@ -375,7 +365,7 @@ This is the same two-stage structure observed on 10 September, where `77.90.185.
 
 **Impact: reconnaissance only.** The full post-access statement set across both hosts is nine `SHOW DATABASES` and two bare `SELECT` statements, all from `20.193.228.145`. `190.85.50.62` executed nothing at all. There were no `DROP` statements, no `RECOVER_YOUR_DATA` table creation, no `SQL_NO_CACHE` reads, no `CREATE USER` or `GRANT`, and no `INTO OUTFILE`. Nothing was exfiltrated and nothing was destroyed.
 
-**Assessment.** The behaviour matches the stage-one pattern observed on 10 September: brute-force, enumerate, confirm the credential works, hand off. The handoff happened here too, within a second, but the receiving host did nothing before the device was re-isolated 28 minutes later. The outcome was favourable, and it was determined by timing rather than by any control. Had re-isolation come an hour later rather than 28 minutes, the second host had a working credential and an unremediated database in front of it.
+**Assessment.** The behavior matches the stage-one pattern observed on 10 September: brute-force, enumerate, confirm the credential works, hand off. The handoff happened here too, within a second, but the receiving host did nothing before the device was re-isolated 28 minutes later. The outcome was favorable, and it was determined by timing rather than by any control. Had re-isolation come an hour later rather than 28 minutes, the second host had a working credential and an unremediated database in front of it.
 
 Two differences from the 10 September actor are worth noting. `20.193.228.145` attempted `root_dev` alongside `root`, a username absent from the earlier wordlist, and it required 73 failures rather than succeeding on the second attempt. This is a different operation finding the same exposed credential independently, not the original actor returning.
 
@@ -383,7 +373,7 @@ Geographic distribution supports that reading. The 10 September operation ran fr
 
 > **Root cause of the second compromise.** Containment was released on a host whose root cause had not been remediated. The credential and the network exposure that produced the first compromise were both still live. The evidence shows how little time that costs: first inbound connection within minutes, successful authentication within 33 minutes.
 
-**KQL to populate:**
+**KQL used:**
 
 ```kql
 // Post-access activity during the isolation release window
@@ -401,15 +391,12 @@ MySQLAudit_CL
 
 The 14:44 upper bound excludes the analyst's own Workbench session, which reconnected at 14:44:48 UTC and accounts for 144 of the 146 statements returned by an unbounded query.
 
-*[ paste returned logs here ]*
-
 ### 6.5 Explicitly not determined
 
 - **Exact moment of internet reachability. Not determinable from resources under the asset owner's control.** The recorded value of 00:11:18 UTC is when the Phase 5 weakening sequence began, not when the host became reachable. The permissive inbound rule is `DANGER-allow-all-inbound` on the subnet NSG `nsg-cyber-range-4`, which is instructor-owned, shared across the range, and predates this incident. The NIC NSG `CORP-DB01-AN-nsg` shows `Custom security rules: 0 inbound, 0 outbound`, so no rule was ever created or deleted in the student subscription and no corresponding activity-log entry exists. The best available marker is the first observed external inbound connection at **01:32:19 UTC**, which bounds reachability to on or before that time. All time-to-discovery figures are therefore lower bounds.
 - **Whether earlier 3306 probes attempted authentication.** Connections at 01:46, 06:21 and 07:05 appear in `DeviceNetworkEvents` with no corresponding `MySQLAudit_CL` auth rows, consistent with banner-grab scanning, but not conclusively determined.
-- **Volume of data transferred.** See Caveat in section 3.
 
-**KQL to populate:**
+**KQL used:**
 
 ```kql
 SecurityAlert
@@ -424,8 +411,6 @@ SecurityAlert
 ```
 
 A null `IncidentNumber` against a present alert confirms incident configuration as the cause. An empty left side moves the diagnosis back to alert generation.
-
-*[ paste returned logs here ]*
 
 ---
 
@@ -459,7 +444,7 @@ Initial isolation was applied at 18:14:25 UTC, 118 minutes after the credential 
 
 Full isolation blocks the Defender upload path, so the pending investigation package could not complete while the device was contained. Isolation was released for approximately one hour on 11 September, the package was collected, and the device was re-isolated.
 
-The decision was defensible: endpoint telemetry had already ruled out host compromise, so the value of the before-and-after comparison was high against what appeared to be low residual risk. The risk was not low. Eradication had not run, the `'root'@'%'` credential was still live, and the subnet NSG still permitted all inbound. Seven external hosts reached the device inside that window and one authenticated successfully (section 6.4).
+The decision was defensible: endpoint telemetry had already ruled out host compromise, so the value of the before-and-after comparison was high against what appeared to be low residual risk. The risk was not low. Eradication had not run, the `'root'@'%'` credential was still live, and the subnet NSG still permitted all inbound. Seven external hosts reached the device inside that window and two authenticated successfully (section 6.4).
 
 **The lesson is not that the tradeoff was wrong, but that it was evaluated against the wrong baseline.** Containment can be relaxed for evidence collection. It cannot be relaxed while the root cause is still present.
 
@@ -499,7 +484,7 @@ The following was not executed here and is documented as the process that would 
 **Containment:**
 
 - Add an explicit inbound Deny at the NIC NSG layer while the device remains isolated, as performed above
-- Block `77.90.185.30`, `45.8.17.120`, `20.193.228.145`, `190.85.50.62`, `94.26.68.55` at the perimeter, recognising limited value given the two-stage infrastructure
+- Block `77.90.185.30`, `45.8.17.120`, `20.193.228.145`, `190.85.50.62`, `94.26.68.55` at the perimeter, recognizing limited value given the two-stage infrastructure
 - Remove MySQL and RDP from public exposure entirely
 
 **Eradication:**
@@ -518,7 +503,7 @@ The following was not executed here and is documented as the process that would 
 - Rebuild `an_corp` from `db_info_import.sql`; re-import `sakila` and `world` from source. **No backup exists**, so this restores structure only
 - Take a backup and verify it restores
 - Do **not** pay the ransom; preserve evidence
-- Deploy the corrected analytics rule with suppression disabled, and validate end to end that it produces an incident with entities populated
+- Deploy the corrected analytics rule with suppression disabled, and validate end-to-end that it produces an incident with entities populated
 
 ---
 
@@ -541,13 +526,13 @@ The following was not executed here and is documented as the process that would 
 
 ## 9. Lessons Learned / Recommendations (prioritized)
 
-1. **Eradicate before releasing containment.** Isolation was released on 11 September to collect the investigation package while the root cause was still live: `'root'@'%'` with the password `root`, and a subnet NSG permitting all inbound. Seven external hosts reached the device inside 62 minutes and one authenticated successfully. Impact was limited to reconnaissance only because the device was re-isolated 28 minutes later, which is timing rather than control. Where evidence collection requires connectivity, remove the root cause first, or use selective isolation, which preserves the Defender channel without restoring general reachability.
+1. **Eradicate before releasing containment.** Isolation was released on 11 September to collect the investigation package while the root cause was still live: `'root'@'%'` with the password `root`, and a subnet NSG permitting all inbound. Seven external hosts reached the device within 62 minutes and two authenticated successfully. Impact was limited to reconnaissance only because the device was re-isolated 28 minutes later, which is timing rather than control. Where evidence collection requires connectivity, remove the root cause first, or use selective isolation, which preserves the Defender channel without restoring general reachability.
 
 2. **Preserve an access path before deliberately weakening a host.** The Phase 5 change granting `Guest` remote desktop access populated the "Allow log on through Remote Desktop Services" policy, which is an explicit allow list. The administrative account was not added to it, so operator access was removed at the same moment the honeypot was armed, and the effect only surfaced two days later during recovery. Any deliberate weakening for detection engineering or honeypot work should include an access-preservation check and a verified out-of-band recovery path before the change is made.
 
 3. **Do not apply long suppression windows to low-volume, high-value detections.** `Final-MySQL-AN` was silenced for 24 hours by a single alert on benign local activity, and the compromise landed sixteen hours into that window. Suppression exists to control alert fatigue on noisy rules; a rule that fires twice in three days is not noisy. Where noise control is needed, scope the query so benign activity cannot match it, or use incident grouping rather than halting execution.
 
-4. **Remove database ports from direct internet exposure.** Require private endpoint, VPN or bastion with IP allow-listing. This was the entry path on both 10 and 11 September, and it alone would have prevented the entire incident. Forty eight distinct external addresses established accepted inbound connections during the first exposure window, the first within fourteen minutes of the port becoming reachable.
+4. **Remove database ports from direct internet exposure.** Require a private endpoint, VPN, or bastion with IP allow-listing. This was the entry path on both 10 and 11 September, and it alone would have prevented the entire incident. Forty-eight distinct external addresses established accepted inbound connections during the first exposure window, the first at 01:32 UTC.
 
 5. **Verify that detections create incidents, not just that they return rows.** A rule confirmed quiet against a clean baseline was never confirmed loud against a positive one. Deploy detections with a controlled test event and verify the full path through to an incident with entities populated. A rule that matches but produces no incident is indistinguishable from no rule at all.
 
@@ -555,13 +540,13 @@ The following was not executed here and is documented as the process that would 
 
 7. **Treat application-layer logging as a primary control.** Endpoint detection had zero visibility because nothing observable happened at the endpoint layer. Defender operated correctly and had nothing to report. Without the MySQL general log shipped via the DCR, this attack would have been discovered only when someone noticed missing data.
 
-8. **Deploy real-time detection for mass DDL and bulk reads.** Sequential `DROP TABLE`, `CREATE TABLE` matching ransom-note naming, and `SQL_NO_CACHE` bulk reads are the exfiltration and impact signatures. A rule on successful DB authentication from a non-RFC1918 address would have fired at 16:16:08, four minutes twenty seven seconds before destruction began.
+8. **Deploy real-time detection for mass DDL and bulk reads.** Sequential `DROP TABLE`, `CREATE TABLE` matching ransom-note naming, and `SQL_NO_CACHE` bulk reads are the exfiltration and impact signatures. A rule on successful DB authentication from a non-RFC1918 address would have fired at 16:16:08, four minutes twenty-seven seconds before destruction began.
 
 9. **Verify offline, tested backups with restore drills.** The one optional step in the exercise was the only one that would have changed the outcome. Recovery is now a rebuild of empty structure.
 
-10. **Collect the post-incident forensic package early, and before any reboot.** The two investigation packages' Security event logs do not overlap: coverage runs Sep 08 15:12 to Sep 10 00:36, then Sep 10 18:46 to Sep 11 13:58. The entire compromise and the isolation itself fall in an **18 hour 9 minute gap** that no log covers, because the records had rolled out of the live log by collection time.
+10. **Collect the post-incident forensic package early, and before any reboot.** The two investigation packages' Security event logs do not overlap: coverage runs Sep 08 15:12 to Sep 10 00:36, then Sep 10 18:46 to Sep 11 13:58. The entire compromise and the isolation itself fall in an **18-hour, 9-minute gap** that no log covers, because the records had rolled out of the live log by collection time.
 
-11. **Act on standing exposure findings.** Defender TVM already flagged "Reduce unnecessary inbound internet exposure on internet-facing devices" and "Update Oracle Mysql" for this host before the compromise. The signal existed and was not acted on.
+11. **Act on standing exposure findings.** Defender TVM already flagged "Reduce unnecessary inbound internet exposure on internet-facing devices" and "Update Oracle MySQL" for this host before the compromise. The signal existed and was not acted on.
 
 ---
 
